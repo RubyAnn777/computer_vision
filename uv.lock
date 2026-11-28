@@ -143,6 +143,7 @@ dependencies = [
     { name = "pymupdf" },
     { name = "scikit-image" },
     { name = "scikit-learn" },
+    { name = "scipy" },
     { name = "statsmodels" },
     { name = "ultralytics" },
 ]
@@ -167,6 +168,7 @@ requires-dist = [
     { name = "pymupdf", specifier = ">=2.1" },
     { name = "scikit-image", specifier = ">=0.26.0" },
     { name = "scikit-learn", specifier = ">=1.9.1" },
+    { name = "scipy", specifier = ">=1.18.1" },
     { name = "statsmodels", specifier = ">=0.15.0" },
     { name = "ultralytics", specifier = ">=8.4.216" },
 ]

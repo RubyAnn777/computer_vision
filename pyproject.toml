@@ -16,6 +16,7 @@ dependencies = [
     "pymupdf>=2.1",
     "scikit-image>=0.26.0",
     "scikit-learn>=1.9.1",
+    "scipy>=1.18.1",
     "statsmodels>=0.15.0",
     "ultralytics>=8.4.216",
 ]
