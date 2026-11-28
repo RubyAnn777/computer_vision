@@ -13,9 +13,9 @@ an array of shape (N, d), float32.
 
 Why the mean: it is the single colour with the smallest squared error over a
 region, and the pixel error between a cell and a tile splits exactly into a
-term that depends only on the two means and a structure term (see the
-explanation doc, Step 2). Mean matching minimises the first term, which is
-what survives when the mosaic is seen from a distance.
+term that depends only on the two means and a structure term. Mean matching
+minimises the first term, which is what survives when the mosaic is seen from
+a distance.
 
 An optional ``mask`` of shape (H, W) restricts the mean to the pixels where it
 is True. Rectangles do not need it; the hexagons of Task 2 will.
