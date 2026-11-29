@@ -30,3 +30,6 @@ runs/
 # OS / editor noise
 .DS_Store
 .ipynb_checkpoints/
+
+# Rendered animations (uploaded to Google Drive, not committed)
+outputs/
