@@ -21,11 +21,15 @@ def _():
     from computer_vision.mosaic.matching import distance_table
 
     def data_url(image):
-        """Encode a BGR image as an inline PNG, so marimo keeps no temp file."""
+        """Encode a BGR image as an inline JPEG, so marimo keeps no temp file.
+
+        JPEG, not PNG: a grid of photographic PNG previews passes marimo's
+        output size limit (about 23 MB for 48 previews).
+        """
         import base64
 
-        _, buf = cv2.imencode(".png", image)
-        return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode()
+        _, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
 
     return (
         DESCRIPTORS,
@@ -120,7 +124,14 @@ def _(AXES, collections, mo, photos, unreadable):
     zoom = mo.ui.checkbox(value=True, label="Show close-ups")
     fixed = mo.ui.dictionary(
         {
-            "collection": mo.ui.dropdown(collections, value=collections[0]),
+            "collection": mo.ui.dropdown(
+                collections,
+                value=(
+                    "manual_keep000_w78h90"
+                    if "manual_keep000_w78h90" in collections
+                    else collections[0]
+                ),
+            ),
             "n_cols": mo.ui.dropdown([str(v) for v in AXES["n_cols"]], value="90"),
             "descriptor": mo.ui.dropdown(AXES["descriptor"], value="mean_lab"),
             "repeat_radius": mo.ui.dropdown(
