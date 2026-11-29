@@ -19,6 +19,7 @@ def _():
     from computer_vision.mosaic.grid import fit_to_grid, split_cells
     from computer_vision.mosaic.library import load_library
     from computer_vision.mosaic.matching import distance_table
+    from computer_vision.tiles.stats import colour_stats, summarise
 
     def data_url(image):
         """Encode a BGR image as an inline JPEG, so marimo keeps no temp file.
@@ -35,6 +36,7 @@ def _():
         DESCRIPTORS,
         Path,
         build_mosaic,
+        colour_stats,
         cv2,
         data_url,
         describe_in_batches,
@@ -46,6 +48,7 @@ def _():
         np,
         skdata,
         split_cells,
+        summarise,
     )
 
 
@@ -161,6 +164,7 @@ def _(
     PREVIEW_W,
     ZOOM_CELLS,
     build_mosaic,
+    colour_stats,
     cv2,
     data_url,
     load_library,
@@ -212,6 +216,7 @@ def _(
             "delta_e": result.scores.delta_e,
             "distinct": result.usage.distinct,
             "max_uses": result.usage.max_uses,
+            "white_share": float(colour_stats(image[None]).white_share[0]),
         }
 
     return library, render
@@ -257,6 +262,7 @@ def _(AXES, cols_axis, fixed, mo, photo_pick, render, rows_axis, zoom):
                         "delta_e": round(out["delta_e"], 2),
                         "max_uses": out["max_uses"],
                         "distinct": out["distinct"],
+                        "white_share": round(out["white_share"], 3),
                     }
                 )
             grid_rows.append(
@@ -289,6 +295,54 @@ def _(mo, table):
     mo.vstack(
         [mo.md("**All numbers in this grid**"), mo.ui.table(table, selection=None)]
     )
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md("""
+    ## Fit strategy: what the padding does to the library (D36)
+
+    keep070 crops each product to at least 70 % of its area and pads the
+    rest with the border colour; keep000 is a pure centre crop. The padding
+    is part of every tile's mean colour, so it changes what the matcher
+    sees. Per collection: the share of near-white pixels (L* > 92, C* < 6),
+    the share of tiles that are more than half near-white, and the
+    lightness and chroma of the tiles' mean colours (colourful: C* >= 15).
+    Archived collections are included so the two strategies can be
+    compared. The `white_share` column of the grid table above gives the
+    same measure for each finished mosaic.
+    """)
+    return
+
+
+@app.cell
+def _(COLLECTIONS_DIR, colour_stats, load_library, mo, summarise):
+    _folders = sorted(
+        [p for p in COLLECTIONS_DIR.iterdir() if (p / "tiles.csv").exists()]
+        + [
+            p
+            for p in (COLLECTIONS_DIR / "_archive").glob("*")
+            if (p / "tiles.csv").exists()
+        ],
+        key=lambda p: p.name,
+    )
+    _rows = []
+    for _folder in _folders:
+        _row = summarise(colour_stats(load_library(_folder).images))
+        _rows.append(
+            {
+                "collection": _folder.name,
+                "status": "archived" if _folder.parent.name == "_archive" else "used",
+                "tiles": int(_row["tiles"]),
+                "median white share": round(_row["median_white_share"], 3),
+                "tiles > 50 % white": round(_row["share_mostly_white"], 3),
+                "median C* of mean": round(_row["median_mean_c"], 1),
+                "colourful tiles (C* >= 15)": round(_row["share_colourful"], 3),
+                "median L* of mean": round(_row["median_mean_l"], 1),
+            }
+        )
+    mo.ui.table(_rows, selection=None)
     return
 
 
