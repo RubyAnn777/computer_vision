@@ -43,6 +43,7 @@ class MosaicResult:
     tint: float  # 0: tiles unchanged
     usage: UsageStats
     scores: Scores
+    stickiness: float = 0.0  # 0: no bonus for the previous frame's tile
 
 
 def build_mosaic(
@@ -53,6 +54,8 @@ def build_mosaic(
     repeat_radius: int = 2,
     reuse_penalty: float = 0.0,
     tint: float = 0.0,
+    previous: NDArray[np.intp] | None = None,
+    stickiness: float = 0.0,
 ) -> MosaicResult:
     """Turn a photo into a rectangular photomosaic.
 
@@ -80,6 +83,12 @@ def build_mosaic(
     tint : float, optional
         Share of the photo's mean cell colour mixed into each placed tile, see
         `tint_cells`; 0 (the default) leaves the tiles untouched.
+    previous : NDArray[np.intp] or None, optional
+        ``index_map`` of the previous animation frame (Task 3), shape
+        (n_rows, n_cols); only used when ``stickiness`` > 0.
+    stickiness : float, optional
+        Bonus, in descriptor distance units (Delta E for CIELAB), for keeping
+        a cell's tile from the previous frame, see `nearest_no_repeat`.
 
     Returns
     -------
@@ -94,10 +103,17 @@ def build_mosaic(
     cell_vectors = describe_in_batches(cells.reshape(-1, tile_h, tile_w, 3), describe)
     tile_vectors = describe_in_batches(library.images, describe)
     table = distance_table(cell_vectors, tile_vectors)
+    if previous is not None and previous.shape != (n_rows, n_cols):
+        raise ValueError(
+            f"previous has shape {previous.shape}, grid is {n_rows, n_cols}"
+        )
+    before = None if previous is None else previous.ravel()
     if repeat_radius:
-        chosen = nearest_no_repeat(table, n_cols, repeat_radius, reuse_penalty)
+        chosen = nearest_no_repeat(
+            table, n_cols, repeat_radius, reuse_penalty, before, stickiness
+        )
     else:
-        chosen = nearest(table)
+        chosen = nearest(table, before, stickiness)
     index_map = chosen.reshape(n_rows, n_cols)
     image = tint_cells(
         assemble(library.images, index_map), canvas, tile_w, tile_h, tint
@@ -112,6 +128,7 @@ def build_mosaic(
         tint=tint,
         usage=usage_stats(table, chosen),
         scores=viewing_scores(canvas, image),
+        stickiness=stickiness,
     )
 
 

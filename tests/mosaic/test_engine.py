@@ -86,3 +86,27 @@ def test_tint_rejects_values_outside_zero_to_one() -> None:
     image = np.zeros((TILE_H, TILE_W, 3), np.uint8)
     with pytest.raises(ValueError, match="tint"):
         tint_cells(image, image, TILE_W, TILE_H, 1.5)
+
+
+def test_previous_frame_with_wrong_shape_is_rejected() -> None:
+    library = solid_library([(v, v, v) for v in range(0, 256, 15)])
+    photo = np.zeros((100, 80, 3), np.uint8)
+    with pytest.raises(ValueError, match="previous"):
+        build_mosaic(photo, library, n_cols=8, previous=np.zeros((2, 2), np.intp))
+
+
+def test_stickiness_is_recorded_and_keeps_the_previous_frame() -> None:
+    library = solid_library([(v, v, v) for v in range(0, 256, 15)])
+    photo = np.full((100, 80, 3), 100, np.uint8)
+    first = build_mosaic(photo, library, n_cols=8, repeat_radius=0)
+    brighter = np.full((100, 80, 3), 104, np.uint8)  # still nearest to 105
+    second = build_mosaic(
+        brighter,
+        library,
+        n_cols=8,
+        repeat_radius=0,
+        previous=np.full_like(first.index_map, 6),  # tile 6 = grey 90
+        stickiness=50.0,
+    )
+    assert second.stickiness == 50.0
+    assert (second.index_map == 6).all()

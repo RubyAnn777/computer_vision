@@ -5,6 +5,7 @@ from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 
 from computer_vision.mosaic.matching import (
+    change_rate,
     distance_table,
     nearest,
     nearest_no_repeat,
@@ -97,3 +98,54 @@ def test_usage_stats() -> None:
     assert stats.distinct == 2
     assert stats.max_uses == 2
     assert stats.mean_distance == pytest.approx(1 / 3)
+
+
+def test_stickiness_keeps_a_nearly_as_good_tile() -> None:
+    tiles = np.array([[0, 0, 0], [10, 0, 0], [100, 100, 100]], np.float32)
+    cells = np.array([[4, 0, 0]], np.float32)  # tile 0 at 4, tile 1 at 6
+    table = distance_table(cells, tiles)
+    previous = np.array([1])
+    assert nearest(table).tolist() == [0]
+    assert nearest(table, previous, stickiness=1.0).tolist() == [0]  # 6 - 1 > 4
+    assert nearest(table, previous, stickiness=3.0).tolist() == [1]  # 6 - 3 < 4
+
+
+def test_stickiness_zero_or_no_previous_changes_nothing() -> None:
+    rng = np.random.default_rng(5)
+    table = distance_table(
+        rng.uniform(0, 255, (30, 3)).astype(np.float32),
+        rng.uniform(0, 255, (40, 3)).astype(np.float32),
+    )
+    base = nearest_no_repeat(table, n_cols=6, radius=1)
+    previous = rng.integers(0, 40, 30)
+    same = nearest_no_repeat(table, 6, 1, previous=previous, stickiness=0.0)
+    assert np.array_equal(base, same)
+
+
+def test_stickiness_never_breaks_the_local_rule() -> None:
+    rng = np.random.default_rng(6)
+    table = distance_table(
+        rng.uniform(0, 255, (36, 3)).astype(np.float32),
+        rng.uniform(0, 255, (30, 3)).astype(np.float32),
+    )
+    previous = np.zeros(36, dtype=np.intp)  # every cell had tile 0 before
+    grid = nearest_no_repeat(table, 6, 1, previous=previous, stickiness=1e6)
+    grid = grid.reshape(6, 6)
+    for r in range(6):
+        for c in range(6):
+            block = grid[max(0, r - 1) : r + 2, max(0, c - 1) : c + 2]
+            assert (block == grid[r, c]).sum() == 1
+
+
+def test_change_rate_counts_switched_cells() -> None:
+    assert change_rate(np.array([1, 2, 3, 4]), np.array([1, 0, 3, 0])) == 0.5
+    with pytest.raises(ValueError, match="shapes"):
+        change_rate(np.array([1]), np.array([1, 2]))
+
+
+def test_bad_previous_is_rejected() -> None:
+    table = np.zeros((4, 20), np.float32)
+    with pytest.raises(ValueError, match="previous"):
+        nearest(table, np.array([0, 1]), stickiness=1.0)
+    with pytest.raises(ValueError, match="stickiness"):
+        nearest_no_repeat(table, 2, 1, previous=np.zeros(4, np.intp), stickiness=-1)
