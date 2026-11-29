@@ -43,7 +43,7 @@ def load_library(folder: str | Path) -> TileLibrary:
     ----------
     folder : str or Path
         A collection folder, e.g.
-        ``data/processed/tiles/collections/manual_keep070_w78h90``.
+        ``data/processed/tiles/collections/manual_keep000_w78h90``.
 
     Returns
     -------

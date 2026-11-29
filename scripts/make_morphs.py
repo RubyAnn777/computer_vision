@@ -26,10 +26,11 @@ is not in git.
 
 Usage::
 
-    uv run python scripts/make_morphs.py \\
-        --collection data/processed/tiles/collections/manual_keep070_w78h90 \\
-        --collection data/processed/tiles/collections/auto_c0.58_keep070_w78h90
+    uv run python scripts/make_morphs.py --stickiness 2
     uv run python scripts/make_morphs.py --pair man_dog --collection ... --stickiness 3
+
+Without ``--collection`` both final collections are rendered (D21, D36):
+``manual_keep000_w78h90`` and ``auto_c0.58_keep000_w78h90``.
 """
 
 import argparse
@@ -59,6 +60,11 @@ from computer_vision.mosaic.engine import MosaicResult
 from computer_vision.mosaic.library import TileLibrary, load_library
 
 PAIRS = Path("data/morph/pairs.csv")
+COLLECTIONS = Path("data/processed/tiles/collections")
+DEFAULT_COLLECTIONS = (  # the final collections (D21, D36)
+    COLLECTIONS / "manual_keep000_w78h90",
+    COLLECTIONS / "auto_c0.58_keep000_w78h90",
+)
 OUT = Path("outputs/morph")
 
 
@@ -67,7 +73,11 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--pair", action="append", help="pair name (default: all)")
     parser.add_argument(
-        "--collection", action="append", type=Path, default=[], help="tile folder"
+        "--collection",
+        action="append",
+        type=Path,
+        default=[],
+        help="tile folder (default: the two final collections)",
     )
     parser.add_argument("--frames", type=int, default=60)
     parser.add_argument("--easing", choices=["linear", "smoothstep"], default="linear")
@@ -200,7 +210,7 @@ def main() -> None:
     times = schedule(args.frames, args.easing)
     libraries = [
         shrink_library(load_library(folder), args.tile_scale)
-        for folder in args.collection
+        for folder in args.collection or DEFAULT_COLLECTIONS
     ]
     for name in names:
         pair = load_pair(name)

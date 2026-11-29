@@ -30,9 +30,10 @@ Writes into ``data/processed/tiles/collections/<name>/``:
   report.
 
 The fit strategy is a parameter, so both D23 variants can be built and
-compared: ``--min-keep 0.7`` (crop to 70 %, then pad; the default) and
-``--min-keep 0`` (pure centre crop). The folder name records it
-(``keep070`` or ``keep000``).
+compared: ``--min-keep 0`` (pure centre crop; the default since D36) and
+``--min-keep 0.7`` (crop to 70 %, then pad). The folder name records it
+(``keep000`` or ``keep070``). D36 chose the centre crop because the padding
+counts in each tile's mean colour and makes the library paler.
 
 Usage::
 
@@ -92,7 +93,7 @@ def main() -> None:
     parser.add_argument(
         "--min-keep",
         type=float,
-        default=0.7,
+        default=0.0,
         help="share of each crop's area kept before padding; 0 = pure centre crop",
     )
     args = parser.parse_args()
