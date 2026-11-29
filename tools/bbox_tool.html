@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bounding Box Annotation Tool</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: light dark; --bg:#f4f4f5; --fg:#18181b; --panel:#ffffff; --line:#d4d4d8; --accent:#2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#18181b; --fg:#f4f4f5; --panel:#27272a; --line:#3f3f46; --accent:#60a5fa; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .bar + .bar { border-top: 0; }
+  button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .sep { width: 10px; }
+  .info { opacity: .8; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 120px; }
+  main { flex: 1; display: flex; min-height: 0; }
+  #list { width: 260px; margin: 0; padding: 0; list-style: none; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--line); font: 13px ui-monospace, Menlo, Consolas, monospace; }
+  #list li { padding: 4px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  #list li:hover { background: var(--bg); }
+  #list li.cur { background: var(--accent); color: #fff; }
+  #list li.bad { color: #dc2626; }
+  #wrap { flex: 1; position: relative; min-width: 0; background: #222; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+  #msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #ddd; text-align: center; padding: 20px; pointer-events: none; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="bImg">Browse folder…</button>
+  <button id="bAnn">Annotations folder…</button>
+  <span class="info" id="annInfo">Annotations: (same as images folder)</span>
+</div>
+<div class="bar">
+  <button id="bPrev" disabled>◀ Previous</button>
+  <button id="bNext" disabled>Next ▶</button>
+  <span class="sep"></span>
+  <button id="bUndo" disabled>Undo</button>
+  <button id="bClear" disabled>Clear all</button>
+  <button id="bSave" disabled>Save</button>
+  <span class="info" id="status">Choose the images folder, then click the image you want to start from.</span>
+</div>
+<main>
+  <ul id="list"></ul>
+  <div id="wrap">
+    <canvas id="cv"></canvas>
+    <div id="msg">Open Chrome or Edge, click “Browse folder…” and pick your images folder.</div>
+  </div>
+</main>
+
+<script>
+"use strict";
+// One .txt per image (img001.jpg -> img001.txt), one line per box: xmin ymin xmax ymax
+// Coordinates are in ORIGINAL image pixels. Changes are saved automatically.
+const EXT = /\.(jpe?g|png|bmp|webp|gif|avif)$/i;
+const $ = id => document.getElementById(id);
+const cv = $("cv"), ctx = cv.getContext("2d");
+
+let imgDir = null, annDir = null, annCustom = false;
+let files = [], handles = {}, idx = -1;
+let boxes = {};            // name -> [[xmin,ymin,xmax,ymax], ...]
+let bad = new Set(), annNames = new Set();
+let bmp = null, busy = false, drag = null;
+let view = { s: 1, ox: 0, oy: 0 };
+
+const txtName = n => n.replace(/\.[^.]+$/, "") + ".txt";
+const setStatus = t => { $("status").textContent = t; };
+const cur = () => boxes[files[idx]];
+
+if (!window.showDirectoryPicker) {
+  $("msg").textContent = "This browser does not support folder access. Please open this file in Chrome or Edge.";
+  $("bImg").disabled = $("bAnn").disabled = true;
+}
+
+// ---------- folders ----------
+async function pickImages() {
+  try {
+    const dir = await showDirectoryPicker({ mode: "readwrite" });
+    imgDir = dir;
+    files = []; handles = {}; boxes = {}; bad = new Set(); idx = -1; bmp = null;
+    for await (const [n, h] of dir.entries()) if (h.kind === "file" && EXT.test(n)) { files.push(n); handles[n] = h; }
+    files.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+    if (!annCustom) annDir = imgDir;
+    updateAnnInfo();
+    if (!files.length) { setStatus("No image files found in that folder."); buildList(); return; }
+    await scanAnn();
+    buildList();
+    await show(0);
+    updateStatus("— click any image in the list to start from it");
+  } catch (e) { if (e.name !== "AbortError") fail(e); }
+}
+
+async function pickAnn() {
+  try {
+    const dir = await showDirectoryPicker({ mode: "readwrite" });
+    if (idx >= 0 && !(await save())) return;
+    annDir = dir; annCustom = true; updateAnnInfo();
+    if (!files.length) return;
+    boxes = {};
+    await scanAnn(); buildList();
+    boxes[files[idx]] = await loadTxt(files[idx]);
+    mark(idx); draw(); updateStatus();
+  } catch (e) { if (e.name !== "AbortError") fail(e); }
+}
+
+function updateAnnInfo() {
+  $("annInfo").textContent = annDir && annDir !== imgDir ? `Annotations: ${annDir.name}/` : "Annotations: (same as images folder)";
+}
+
+async function scanAnn() {
+  annNames = new Set();
+  for await (const [n, h] of annDir.entries()) if (h.kind === "file" && n.endsWith(".txt")) annNames.add(n);
+}
+
+// ---------- txt I/O ----------
+async function loadTxt(n) {
+  try {
+    const fh = await annDir.getFileHandle(txtName(n));
+    const text = await (await fh.getFile()).text();
+    return text.split(/\r?\n/).map(l => l.trim().split(/\s+/).map(Number))
+      .filter(a => a.length === 4 && a.every(Number.isFinite)).map(a => a.map(Math.round));
+  } catch (e) { return []; }
+}
+
+let saveQ = Promise.resolve(true);
+function save(notify) { return (saveQ = saveQ.then(() => doSave(notify))); }
+async function doSave(notify) {
+  if (idx < 0) return true;
+  const n = files[idx], list = boxes[n] || [], t = txtName(n);
+  try {
+    if (list.length) {
+      const w = await (await annDir.getFileHandle(t, { create: true })).createWritable();
+      await w.write(list.map(b => b.join(" ")).join("\n") + "\n");
+      await w.close(); annNames.add(t);
+    } else {
+      try { await annDir.removeEntry(t); } catch (e) { if (e.name !== "NotFoundError") throw e; }
+      annNames.delete(t);
+    }
+    mark(files.indexOf(n));
+    if (notify) updateStatus("Saved: " + t);
+    return true;
+  } catch (e) {
+    alert(`Could not save ${t}\n\n${e.message}\n\nCheck the annotations folder (permissions / file open in another program).`);
+    return false;
+  }
+}
+
+// ---------- list ----------
+function prefix(i) {
+  if (bad.has(i)) return "✖ ";
+  const n = files[i];
+  const has = boxes[n] ? boxes[n].length > 0 : annNames.has(txtName(n));
+  return has ? "● " : "\u00a0\u00a0 ";
+}
+function buildList() {
+  const ul = $("list"); ul.innerHTML = "";
+  files.forEach((n, i) => {
+    const li = document.createElement("li");
+    li.textContent = prefix(i) + n; li.title = n; li.dataset.i = i;
+    li.onclick = () => jump(i);
+    ul.appendChild(li);
+  });
+}
+function mark(i) {
+  const li = $("list").children[i]; if (!li) return;
+  li.textContent = prefix(i) + files[i];
+  li.classList.toggle("bad", bad.has(i));
+}
+function highlight() {
+  [...$("list").children].forEach((li, i) => li.classList.toggle("cur", i === idx));
+  const li = $("list").children[idx]; if (li) li.scrollIntoView({ block: "nearest" });
+}
+
+// ---------- images ----------
+async function show(i) {
+  const n = files[i];
+  try {
+    const f = await handles[n].getFile();
+    const b = await createImageBitmap(f, { imageOrientation: "none" }); // raw pixels, ignore EXIF rotation
+    if (!boxes[n]) boxes[n] = await loadTxt(n);
+    if (bmp) bmp.close();
+    bmp = b; idx = i; bad.delete(i);
+  } catch (e) {
+    bad.add(i); mark(i);
+    setStatus(`Cannot open ${n}: ${e.message}`);
+    return false;
+  }
+  $("msg").style.display = "none";
+  ["bPrev", "bNext", "bUndo", "bClear", "bSave"].forEach(id => $(id).disabled = false);
+  mark(i); highlight(); draw(); updateStatus();
+  return true;
+}
+function updateStatus(extra = "") {
+  if (idx < 0) return;
+  setStatus(`[${idx + 1}/${files.length}] ${files[idx]} (${bmp.width}×${bmp.height}) | boxes: ${cur().length}  ${extra}`);
+}
+
+async function jump(i) {
+  if (busy || idx < 0 || i === idx) return;
+  busy = true;
+  try { if ((await save()) && (await show(i))) return; highlight(); } finally { busy = false; }
+}
+async function go(step) {
+  if (busy || idx < 0) return;
+  busy = true;
+  try {
+    if (!(await save())) return;
+    for (let i = idx + step; i >= 0 && i < files.length; i += step) if (await show(i)) return;
+    updateStatus("(no more images in this direction)");
+  } finally { busy = false; }
+}
+
+// ---------- drawing ----------
+function resize() {
+  const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round(r.width * d)); cv.height = Math.max(1, Math.round(r.height * d));
+  draw();
+}
+function draw() {
+  const d = window.devicePixelRatio || 1, W = cv.width / d, H = cv.height / d;
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (!bmp) return;
+  const s = Math.min(W / bmp.width, H / bmp.height);
+  const nw = bmp.width * s, nh = bmp.height * s, ox = (W - nw) / 2, oy = (H - nh) / 2;
+  view = { s, ox, oy };
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(bmp, ox, oy, nw, nh);
+  ctx.lineWidth = 2; ctx.font = "bold 13px system-ui"; ctx.textBaseline = "top";
+  cur().forEach(([x1, y1, x2, y2], i) => {
+    ctx.strokeStyle = ctx.fillStyle = "#00ff66";
+    ctx.strokeRect(x1 * s + ox, y1 * s + oy, (x2 - x1) * s, (y2 - y1) * s);
+    ctx.fillText(String(i + 1), x1 * s + ox + 4, y1 * s + oy + 3);
+  });
+  if (drag) {
+    ctx.strokeStyle = "yellow";
+    ctx.strokeRect(drag.x0, drag.y0, drag.x1 - drag.x0, drag.y1 - drag.y0);
+  }
+}
+function toImg(e) {
+  const r = cv.getBoundingClientRect();
+  const x = (e.clientX - r.left - view.ox) / view.s, y = (e.clientY - r.top - view.oy) / view.s;
+  return [Math.min(Math.max(x, 0), bmp.width), Math.min(Math.max(y, 0), bmp.height)];
+}
+function changed() { draw(); updateStatus(); mark(idx); save(); }
+
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("pointerdown", e => {
+  if (!bmp) return;
+  const r = cv.getBoundingClientRect();
+  if (e.button === 2) {                     // right click: delete the box under the cursor
+    const [px, py] = toImg(e), list = cur();
+    for (let i = list.length - 1; i >= 0; i--) {
+      const [x1, y1, x2, y2] = list[i];
+      if (px >= x1 && px <= x2 && py >= y1 && py <= y2) { list.splice(i, 1); changed(); break; }
+    }
+    return;
+  }
+  if (e.button !== 0) return;
+  cv.setPointerCapture(e.pointerId);
+  const x = e.clientX - r.left, y = e.clientY - r.top;
+  drag = { x0: x, y0: y, x1: x, y1: y };
+});
+cv.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const r = cv.getBoundingClientRect();
+  drag.x1 = e.clientX - r.left; drag.y1 = e.clientY - r.top; draw();
+});
+cv.addEventListener("pointerup", e => {
+  if (!drag || e.button !== 0) return;
+  const r = cv.getBoundingClientRect(), d = drag; drag = null;
+  const a = toImg({ clientX: d.x0 + r.left, clientY: d.y0 + r.top });
+  const b = toImg(e);
+  const [xmin, xmax] = [a[0], b[0]].sort((p, q) => p - q), [ymin, ymax] = [a[1], b[1]].sort((p, q) => p - q);
+  if (xmax - xmin >= 3 && ymax - ymin >= 3) cur().push([xmin, ymin, xmax, ymax].map(Math.round));
+  changed();
+});
+
+// ---------- buttons ----------
+$("bImg").onclick = pickImages;
+$("bAnn").onclick = pickAnn;
+$("bPrev").onclick = () => go(-1);
+$("bNext").onclick = () => go(1);
+$("bUndo").onclick = () => { if (idx >= 0 && cur().length) { cur().pop(); changed(); } };
+$("bClear").onclick = () => { if (idx >= 0) { boxes[files[idx]] = []; changed(); } };
+$("bSave").onclick = () => save(true);
+
+function fail(e) { console.error(e); alert("Error: " + e.message); }
+window.addEventListener("unhandledrejection", e => setStatus("Error: " + (e.reason && e.reason.message || e.reason)));
+new ResizeObserver(resize).observe(cv);
+resize();
+</script>
+</body>
+</html>
