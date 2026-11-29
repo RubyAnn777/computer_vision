@@ -28,7 +28,7 @@ Usage::
 
     uv run python scripts/make_morphs.py \\
         --collection data/processed/tiles/collections/manual_keep070_w78h90 \\
-        --collection data/processed/tiles/collections/auto_keep070_w78h90
+        --collection data/processed/tiles/collections/auto_c0.58_keep070_w78h90
     uv run python scripts/make_morphs.py --pair man_dog --collection ... --stickiness 3
 """
 

@@ -102,7 +102,24 @@ function draw(side) {
     ctx.fillStyle = "#fff"; ctx.fillText(String(k), sx + 8, sy - 6);
   }
 }
-const drawAll = () => { draw("A"); draw("B"); updateUi(); };
+// a.png and b.png have the same names for every pair, so the browser copy is
+// keyed by a tiny fingerprint of the pixels, not by the file names
+function fingerprint(img) {
+  const c = document.createElement("canvas"); c.width = c.height = 8;
+  const g = c.getContext("2d"); g.drawImage(img, 0, 0, 8, 8);
+  return `${img.width}x${img.height}:` + Array.from(g.getImageData(0, 0, 8, 8).data, v => v >> 4).join("");
+}
+const storeKey = () => `morph-points:${sides.A.print}|${sides.B.print}`;
+function autosave() {
+  try { if (sides.A.img && sides.B.img) localStorage.setItem(storeKey(), JSON.stringify(pairs)); } catch (e) { /* storage blocked */ }
+}
+function restore() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storeKey()) || "null");
+    if (Array.isArray(saved) && saved.length && !pairs.length) { pairs = saved; setStatus(`Restored ${saved.length} unsaved pairs from this browser.`); }
+  } catch (e) { /* storage blocked */ }
+}
+const drawAll = () => { draw("A"); draw("B"); updateUi(); autosave(); };
 
 function toImage(side, ev) {
   const s = sides[side], r = s.cv.getBoundingClientRect(), v = s.view;
@@ -161,7 +178,11 @@ for (const side of ["A", "B"]) {
 
 function loadImage(side, file) {
   const img = new Image();
-  img.onload = () => { sides[side].img = img; sides[side].name = file.name; fit(side); drawAll(); };
+  img.onload = () => {
+    sides[side].img = img; sides[side].name = file.name; sides[side].print = fingerprint(img); fit(side);
+    if (sides.A.img && sides.B.img) restore();
+    drawAll();
+  };
   img.src = URL.createObjectURL(file);
 }
 $("fA").addEventListener("change", e => e.target.files[0] && loadImage("A", e.target.files[0]));
@@ -202,13 +223,18 @@ $("bSave").addEventListener("click", async () => {
     [k, p.a[0].toFixed(2), p.a[1].toFixed(2), p.b[0].toFixed(2), p.b[1].toFixed(2)].join(","))];
   const blob = new Blob([rows.join("\n") + "\n"], { type: "text/csv" });
   try {
-    if (window.showSaveFilePicker) {
+    // Chrome refuses to write through the save picker on file:// pages (it
+    // creates an empty file, then fails), so pages opened from disk download
+    if (window.showSaveFilePicker && location.protocol !== "file:") {
       const handle = await showSaveFilePicker({ suggestedName: "points.csv", types: [{ description: "CSV", accept: { "text/csv": [".csv"] } }] });
       const w = await handle.createWritable(); await w.write(blob); await w.close();
+      const written = await handle.getFile();  // read back: never trust a silent save
+      if (written.size !== blob.size) throw new Error(`file has ${written.size} bytes, expected ${blob.size}`);
+      setStatus(`Saved ${pairs.length} pairs to ${written.name} (${written.size} bytes, checked).`);
     } else {
       const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "points.csv"; a.click();
+      setStatus(`Downloaded points.csv with ${pairs.length} pairs: move it from Downloads to data/morph/<pair>/ (or open the tool through a local server to save directly).`);
     }
-    setStatus(`Saved ${pairs.length} pairs.`);
   } catch (err) { if (err.name !== "AbortError") setStatus("Save failed: " + err.message); }
 });
 

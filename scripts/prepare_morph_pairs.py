@@ -34,8 +34,11 @@ def main() -> None:
         for key in ("photo_a", "photo_b"):
             path = PHOTOS / row[key]
             image = cv2.imread(str(path), cv2.IMREAD_COLOR)
-            if image is None:
-                raise FileNotFoundError(path)
+            if image is None:  # missing, or a format OpenCV cannot read (AVIF)
+                raise FileNotFoundError(
+                    f"cannot read {path}: missing, or a format OpenCV does not "
+                    "read on this system (convert AVIF or HEIC to PNG or JPEG)"
+                )
             images.append(np.asarray(image, dtype=np.uint8))
         a, b = prepare_pair(
             images[0],
