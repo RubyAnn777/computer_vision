@@ -1,0 +1,21 @@
+/* Plain style for the live walkthrough: black on white, sans serif, bold
+   headings, left-aligned tables. Matches the black-and-white slides. */
+:root {
+  --marimo-heading-font: Helvetica, Arial, sans-serif;
+  --marimo-text-font: Helvetica, Arial, sans-serif;
+}
+
+h1, h2, h3, h4 {
+  font-family: Helvetica, Arial, sans-serif !important;
+  font-weight: 700 !important;
+  color: #000 !important;
+}
+
+.markdown table th,
+.markdown table td {
+  text-align: left !important;
+}
+
+.markdown table {
+  margin-bottom: 1.5rem;
+}
