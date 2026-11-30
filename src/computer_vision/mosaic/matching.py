@@ -72,13 +72,13 @@ def nearest(
     """
     if previous is None or stickiness == 0:
         return np.argmin(table, axis=1)
-    _check_sticky(previous, stickiness, len(table))
+    check_sticky(previous, stickiness, len(table))
     distances = np.sqrt(table, dtype=np.float64)
     distances[np.arange(len(table)), previous] -= stickiness
     return np.argmin(distances, axis=1)
 
 
-def _check_sticky(previous: NDArray[np.intp], stickiness: float, n_cells: int) -> None:
+def check_sticky(previous: NDArray[np.intp], stickiness: float, n_cells: int) -> None:
     """Validate the previous-frame assignment and the stickiness bonus."""
     if stickiness < 0:
         raise ValueError(f"stickiness must be >= 0, got {stickiness}")
@@ -164,7 +164,7 @@ def nearest_no_repeat(
     if n_cells % n_cols:
         raise ValueError(f"{n_cells} cells do not form rows of {n_cols}")
     if previous is not None:
-        _check_sticky(previous, stickiness, n_cells)
+        check_sticky(previous, stickiness, n_cells)
     sticky = previous if stickiness != 0 else None
     distances = np.sqrt(table, dtype=np.float64)
     uses = np.zeros(n_tiles)

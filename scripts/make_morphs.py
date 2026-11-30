@@ -7,8 +7,9 @@ For every pair (``data/morph/pairs.csv``) and every tile collection given:
 2. check the triangulation (fold-overs) and measure the ghosting risk
    (`alignment_error` at t = 0.5);
 3. render the plain morph at 60 times t (`schedule`, `morph_sequence`);
-4. turn every frame into a 90-column photomosaic with the Task 1 settings,
-   optionally keeping tiles from frame to frame (``--stickiness``);
+4. turn every frame into a 120-column photomosaic (D35) with the Task 1
+   settings, rectangular or hexagonal (``--shape``, D28), optionally keeping
+   tiles from frame to frame (``--stickiness``);
 5. write videos, GIFs, a frame strip, the triangulation picture and the
    numbers.
 
@@ -16,8 +17,8 @@ Output, in ``outputs/morph/<pair>/``:
 
 - ``triangles.png``: the triangulation on A and B (fold-overs in red);
 - ``plain.mp4``, ``plain.gif``, ``plain_strip.jpg``: the morph without tiles;
-- ``<collection>_s<stickiness>/``: ``mosaic.mp4``, ``mosaic.gif``,
-  ``mosaic_strip.jpg``, ``metrics.csv`` (one row per frame: t, share of
+- ``<collection>_s<stickiness>/`` (``..._hex/`` for hexagons): ``mosaic.mp4``,
+  ``mosaic.gif``, ``mosaic_strip.jpg``, ``metrics.csv`` (one row per frame: t, share of
   cells that changed tile, SSIM and Delta E against the plain frame, distinct
   tiles) and ``summary.json`` (settings, fold-overs, alignment error, means).
 
@@ -28,6 +29,7 @@ Usage::
 
     uv run python scripts/make_morphs.py --stickiness 2
     uv run python scripts/make_morphs.py --pair man_dog --collection ... --stickiness 3
+    uv run python scripts/make_morphs.py --shape hexagonal --stickiness 2
 
 Without ``--collection`` both final collections are rendered (D21, D36):
 ``manual_keep000_w78h90`` and ``auto_c0.58_keep000_w78h90``.
@@ -44,6 +46,7 @@ import cv2
 import numpy as np
 
 from computer_vision.morph.animate import (
+    FrameMosaic,
     change_rates,
     morph_sequence,
     mosaic_sequence,
@@ -84,6 +87,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--cols", type=int, default=120)
     parser.add_argument("--stickiness", type=float, default=5.0)
     parser.add_argument("--tile-scale", type=int, default=2)
+    parser.add_argument(
+        "--shape",
+        choices=["rectangular", "hexagonal"],
+        default="rectangular",
+        help="mosaic grid of every frame (hexagonal: D28 honeycomb)",
+    )
     parser.add_argument("--fps", type=float, default=12.0)
     parser.add_argument("--hold", type=int, default=6, help="GIF: end frames x longer")
     parser.add_argument("--video-width", type=int, default=2160)
@@ -135,7 +144,7 @@ def render_plain(pair: MorphPair, times: np.ndarray, args: argparse.Namespace) -
     }
 
 
-def write_metrics(path: Path, times: np.ndarray, results: list[MosaicResult]) -> None:
+def write_metrics(path: Path, times: np.ndarray, results: list[FrameMosaic]) -> None:
     """Write one row per frame: time, tile changes, likeness, distinct tiles."""
     changes = [None, *change_rates(results).tolist()]
     with path.open("w", newline="", encoding="utf-8") as handle:
@@ -164,9 +173,12 @@ def render_mosaic(
 ) -> None:
     """Turn every plain frame into a photomosaic and save files and numbers."""
     started = time.perf_counter()
-    results = mosaic_sequence(plain["frames"], library, args.cols, args.stickiness)
+    results = mosaic_sequence(
+        plain["frames"], library, args.cols, args.stickiness, shape=args.shape
+    )
     mosaics = [result.image for result in results]
-    run = OUT / pair.name / f"{library.name}_s{args.stickiness:g}"
+    hexagonal = "_hex" if args.shape == "hexagonal" else ""
+    run = OUT / pair.name / f"{library.name}_s{args.stickiness:g}{hexagonal}"
     run.mkdir(exist_ok=True)
     write_video(mosaics, run / "mosaic.mp4", args.fps, args.video_width)
     write_gif(mosaics, run / "mosaic.gif", args.fps, args.gif_width, args.hold)
@@ -183,7 +195,8 @@ def render_mosaic(
         "alignment_error_t05": plain["alignment_error_t05"],
         "frames": len(times),
         "easing": args.easing,
-        "grid": list(first.grid),
+        "shape": args.shape,
+        "grid": list(first.grid) if isinstance(first, MosaicResult) else None,
         "tile_scale": args.tile_scale,
         "descriptor": first.descriptor,
         "repeat_radius": first.repeat_radius,

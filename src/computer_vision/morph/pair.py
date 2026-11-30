@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
-from computer_vision.morph.points import read_points, with_border
+from computer_vision.morph.points import Points, read_points, with_border
 from computer_vision.morph.triangulation import common_triangles, course_triangles
 
 IMAGES_DIR = Path("data/interim/morph")  # a.png, b.png per pair (prepare script)
@@ -67,10 +67,40 @@ def load_pair(
         if image is None:
             raise FileNotFoundError(path)
         images.append(np.asarray(image, dtype=np.uint8))
-    if images[0].shape != images[1].shape:
-        raise ValueError(f"{name}: a.png and b.png differ in size")
     marked_a, marked_b = read_points(points_dir / name / "points.csv")
-    height, width = images[0].shape[:2]
+    return build_pair(
+        name, images[0], images[1], marked_a, marked_b, triangulation, border
+    )
+
+
+def build_pair(
+    name: str,
+    image_a: NDArray[np.uint8],
+    image_b: NDArray[np.uint8],
+    marked_a: Points,
+    marked_b: Points,
+    triangulation: Triangulation = "mean",
+    border: bool = True,
+) -> MorphPair:
+    """Make a pair from images and marked points already in memory.
+
+    `load_pair` reads the files and calls this; the app calls it directly
+    with uploaded photos or with points added by the user.
+
+    Raises
+    ------
+    ValueError
+        If the two images differ in size, the point sets differ in length, there
+        are fewer than three points, or a point lies outside the images.
+    """
+    if image_a.shape != image_b.shape:
+        raise ValueError(f"{name}: the two images differ in size")
+    if marked_a.shape != marked_b.shape or len(marked_a) < 3:
+        raise ValueError(
+            f"{name}: need two equally long point sets with at least 3 points, "
+            f"got {len(marked_a)} and {len(marked_b)}"
+        )
+    height, width = image_a.shape[:2]
     if border:
         points_a, points_b = with_border(marked_a, marked_b, width, height)
     else:
@@ -81,5 +111,5 @@ def load_pair(
         else course_triangles(points_a)
     )
     return MorphPair(
-        name, images[0], images[1], points_a, points_b, len(marked_a), triangles
+        name, image_a, image_b, points_a, points_b, len(marked_a), triangles
     )

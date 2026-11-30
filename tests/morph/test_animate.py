@@ -83,3 +83,21 @@ def test_writers_produce_playable_files(tmp_path: Path) -> None:
         count += 1
     capture.release()
     assert count == 4
+
+
+def test_hexagonal_frames_flicker_less_with_stickiness() -> None:
+    frames = slow_fade()
+    library = grey_library(w=26, h=30)
+    seen: list[int] = []
+    loose = mosaic_sequence(
+        frames, library, n_cols=8, shape="hexagonal", on_frame=seen.append
+    )
+    sticky = mosaic_sequence(frames, library, n_cols=8, stickiness=5, shape="hexagonal")
+    assert seen == list(range(len(frames)))
+    assert change_rates(sticky).mean() < change_rates(loose).mean()
+    assert loose[0].image.shape == (60 * 8 * 26 // 120, 8 * 26, 3)
+
+
+def test_unknown_shape_is_rejected() -> None:
+    with pytest.raises(ValueError, match="shape"):
+        mosaic_sequence(slow_fade(2), grey_library(), shape="round")  # ty: ignore[invalid-argument-type]

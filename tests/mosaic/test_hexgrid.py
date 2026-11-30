@@ -137,3 +137,66 @@ def test_masking_changes_what_a_tile_counts_as() -> None:
     )
     assert (masked.chosen == 0).all()  # only the shown part counts: a grey tile
     assert (unmasked.chosen == 1).all()  # the hidden red corners mislead the match
+
+
+def test_reuse_penalty_spreads_a_flat_region_over_more_tiles() -> None:
+    rows, cols = (a.ravel() for a in np.mgrid[0:8, 0:9])
+    cells = np.full((len(rows), 3), 100, np.float32)
+    tiles = np.array([[100 + k, 100, 100] for k in range(40)], np.float32)
+    table = distance_table(cells, tiles)
+    plain = hex_no_repeat(table, rows, cols, 1)
+    spread = hex_no_repeat(table, rows, cols, 1, reuse_penalty=5.0)
+    assert len(np.unique(spread)) > len(np.unique(plain))
+
+
+def test_stickiness_keeps_the_previous_tile_and_never_breaks_the_radius() -> None:
+    rng = np.random.default_rng(2)
+    rows, cols = (a.ravel() for a in np.mgrid[0:6, 0:7])
+    table = distance_table(
+        rng.uniform(0, 255, (len(rows), 3)).astype(np.float32),
+        rng.uniform(0, 255, (40, 3)).astype(np.float32),
+    )
+    first = hex_no_repeat(table, rows, cols, 1)
+    shifted = distance_table(  # the next frame: a different picture
+        rng.uniform(0, 255, (len(rows), 3)).astype(np.float32),
+        rng.uniform(0, 255, (40, 3)).astype(np.float32),
+    )
+    loose = hex_no_repeat(shifted, rows, cols, 1)
+    sticky = hex_no_repeat(shifted, rows, cols, 1, previous=first, stickiness=1e6)
+    assert np.array_equal(sticky, first)  # a huge bonus keeps every tile
+    assert not np.array_equal(loose, first)
+    d = hex_distance(rows[:, None], cols[:, None], rows[None, :], cols[None, :])
+    close = (d <= 1) & (d > 0)
+    assert not (close & (sticky[:, None] == sticky[None, :])).any()
+
+
+def test_stickiness_without_radius_and_bad_input() -> None:
+    table = np.array([[0.0, 4.0], [0.0, 4.0]], np.float32)
+    rows, cols = np.zeros(2, np.intp), np.arange(2)
+    previous = np.array([1, 1])
+    assert hex_no_repeat(
+        table, rows, cols, 0, previous=previous, stickiness=3
+    ).tolist() == [1, 1]
+    with pytest.raises(ValueError, match="reuse_penalty"):
+        hex_no_repeat(table, rows, cols, 0, reuse_penalty=-1)
+    with pytest.raises(ValueError, match="previous"):
+        hex_no_repeat(table, rows, cols, 0, previous=np.zeros(3, np.intp), stickiness=1)
+
+
+def test_build_hex_mosaic_records_settings_and_checks_previous() -> None:
+    library = solid_library([(v, v, v) for v in range(0, 256, 15)])
+    photo = np.full((120, 156, 3), 100, np.uint8)
+    first = build_hex_mosaic(photo, library, n_cols=6, repeat_radius=0)
+    second = build_hex_mosaic(
+        np.full((120, 156, 3), 104, np.uint8),
+        library,
+        n_cols=6,
+        repeat_radius=0,
+        reuse_penalty=0.5,
+        previous=np.full_like(first.chosen, 6),  # tile 6 = grey 90
+        stickiness=50.0,
+    )
+    assert (second.reuse_penalty, second.stickiness) == (0.5, 50.0)
+    assert (second.chosen == 6).all()
+    with pytest.raises(ValueError, match="hexagons"):
+        build_hex_mosaic(photo, library, n_cols=6, previous=np.zeros(2, np.intp))

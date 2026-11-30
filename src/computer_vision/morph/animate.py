@@ -3,9 +3,10 @@
 1. `schedule` gives the times t of the frames (at most 60, both end images
    included).
 2. `morph_sequence` renders the plain morph frame at every t.
-3. `mosaic_sequence` turns every frame into a rectangular photomosaic with the
-   Task 1 engine. Each frame can pass its tile choice on to the next one
-   (``stickiness``), so tiles do not flicker while the picture barely changes.
+3. `mosaic_sequence` turns every frame into a photomosaic with the Task 1
+   engine (rectangular) or the Task 2 engine (hexagonal). Each frame can pass
+   its tile choice on to the next one (``stickiness``), so tiles do not
+   flicker while the picture barely changes.
 4. `write_video` and `write_gif` save the frames.
 
 Rendering size: the Task 1 tiles are 78 x 90 pixels, so a 90-column mosaic is
@@ -28,11 +29,14 @@ from PIL import Image
 
 from computer_vision.morph.warp import course_morph_frame, morph_frame
 from computer_vision.mosaic.engine import MosaicResult, build_mosaic
+from computer_vision.mosaic.hexgrid import HexMosaicResult, build_hex_mosaic
 from computer_vision.mosaic.library import TileLibrary
 from computer_vision.mosaic.matching import change_rate
 
 Easing = Literal["linear", "smoothstep"]
 Method = Literal["backward", "course"]
+Shape = Literal["rectangular", "hexagonal"]
+FrameMosaic = MosaicResult | HexMosaicResult
 MAX_FRAMES = 60  # limit set by the brief
 
 
@@ -111,7 +115,9 @@ def mosaic_sequence(
     descriptor: str = "mean_lab",
     repeat_radius: int = 2,
     reuse_penalty: float = 0.0,
-) -> list[MosaicResult]:
+    shape: Shape = "rectangular",
+    on_frame: Callable[[int], None] | None = None,
+) -> list[FrameMosaic]:
     """Turn every frame into a photomosaic, frame by frame.
 
     Parameters
@@ -128,34 +134,74 @@ def mosaic_sequence(
     descriptor, repeat_radius, reuse_penalty
         Matching settings of `build_mosaic`; the defaults are the locked Task 1
         settings (D25, D26).
+    shape : {"rectangular", "hexagonal"}, optional
+        Task 1 grid (`build_mosaic`) or Task 2 honeycomb (`build_hex_mosaic`,
+        mask on, edges cropped, D28). All frames have one size, so cells (or
+        hexagons) correspond one to one between frames and stickiness works
+        the same way for both.
+    on_frame : Callable[[int], None] or None, optional
+        Called with the frame number after each frame, e.g. for a progress
+        bar.
 
     Returns
     -------
-    list[MosaicResult]
+    list[MosaicResult | HexMosaicResult]
         One result per frame.
+
+    Raises
+    ------
+    ValueError
+        If ``shape`` is unknown.
     """
-    results: list[MosaicResult] = []
-    previous = None
-    for frame in frames:
-        result = build_mosaic(
-            frame,
-            library,
-            n_cols=n_cols,
-            previous=previous,
-            stickiness=stickiness,
-            descriptor=descriptor,
-            repeat_radius=repeat_radius,
-            reuse_penalty=reuse_penalty,
-        )
+    if shape not in ("rectangular", "hexagonal"):
+        raise ValueError(f"shape must be 'rectangular' or 'hexagonal', got {shape!r}")
+    results: list[FrameMosaic] = []
+    previous: NDArray[np.intp] | None = None
+    for k, frame in enumerate(frames):
+        result: FrameMosaic
+        if shape == "rectangular":
+            result = build_mosaic(
+                frame,
+                library,
+                n_cols=n_cols,
+                previous=None if previous is None else previous.reshape(-1, n_cols),
+                stickiness=stickiness,
+                descriptor=descriptor,
+                repeat_radius=repeat_radius,
+                reuse_penalty=reuse_penalty,
+            )
+        else:
+            result = build_hex_mosaic(
+                frame,
+                library,
+                n_cols=n_cols,
+                descriptor=descriptor,
+                repeat_radius=repeat_radius,
+                reuse_penalty=reuse_penalty,
+                previous=previous,
+                stickiness=stickiness,
+            )
         results.append(result)
-        previous = result.index_map
+        previous = tile_choice(result)
+        if on_frame is not None:
+            on_frame(k)
     return results
 
 
-def change_rates(results: Sequence[MosaicResult]) -> NDArray[np.float64]:
+def tile_choice(result: FrameMosaic) -> NDArray[np.intp]:
+    """Tile index of every cell or hexagon, flat and in reading order."""
+    if isinstance(result, MosaicResult):
+        return result.index_map.ravel()
+    return result.chosen
+
+
+def change_rates(results: Sequence[FrameMosaic]) -> NDArray[np.float64]:
     """Share of cells that change tile between consecutive frames, shape (n - 1,)."""
     return np.array(
-        [change_rate(a.index_map, b.index_map) for a, b in itertools.pairwise(results)]
+        [
+            change_rate(tile_choice(a), tile_choice(b))
+            for a, b in itertools.pairwise(results)
+        ]
     )
 
 

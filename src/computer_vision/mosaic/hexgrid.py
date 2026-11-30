@@ -56,7 +56,13 @@ from computer_vision.mosaic.descriptors import (
     to_lab,
 )
 from computer_vision.mosaic.library import TileLibrary
-from computer_vision.mosaic.matching import UsageStats, distance_table, usage_stats
+from computer_vision.mosaic.matching import (
+    UsageStats,
+    check_sticky,
+    distance_table,
+    nearest,
+    usage_stats,
+)
 from computer_vision.mosaic.quality import Scores, viewing_scores
 
 Boundary = Literal["crop", "whole"]
@@ -220,13 +226,23 @@ def hex_no_repeat(
     rows: NDArray[np.intp],
     cols: NDArray[np.intp],
     radius: int,
+    reuse_penalty: float = 0.0,
+    previous: NDArray[np.intp] | None = None,
+    stickiness: float = 0.0,
 ) -> NDArray[np.intp]:
     """Nearest tile per hexagon; no tile twice within ``radius`` hexagon steps.
 
-    Same rule as `matching.nearest_no_repeat` (Task 1, D26) with the distance
+    Same rules as `matching.nearest_no_repeat` (Task 1, D26) with the distance
     counted in the honeycomb: hexagons are visited in reading order and each
-    takes the nearest tile not already used by an earlier hexagon within
-    ``radius`` steps. ``radius`` 0 is pure nearest neighbour.
+    takes the tile with the lowest
+
+    ``cost(k) = distance(hexagon, k) + reuse_penalty * uses_so_far(k)
+    - stickiness * [k was this hexagon's tile in the previous frame]``
+
+    among the tiles not already used by an earlier hexagon within ``radius``
+    steps. Distances are Euclidean, so for CIELAB both bonuses are in Delta E.
+    ``radius`` 0 is pure nearest neighbour (the penalty is then ignored, as in
+    Task 1; stickiness still applies).
 
     Parameters
     ----------
@@ -236,23 +252,47 @@ def hex_no_repeat(
         Row and column of each hexagon, shape (M,), in reading order.
     radius : int
         Size of the no-repeat neighbourhood in hexagon steps.
+    reuse_penalty : float, optional
+        Extra cost per earlier use of a tile; 0 (default, D26) turns it off.
+    previous : NDArray[np.intp] or None, optional
+        Tile per hexagon in the previous animation frame, shape (M,). The
+        hexagons of two frames correspond one to one when the frames have the
+        same size and column count, because the layout depends only on those.
+    stickiness : float, optional
+        Bonus for keeping the previous frame's tile (Task 3, D34); it never
+        overrides the no-repeat rule. 0 ignores ``previous``.
 
     Returns
     -------
     NDArray[np.intp]
         Tile index per hexagon, shape (M,).
+
+    Raises
+    ------
+    ValueError
+        If ``reuse_penalty`` < 0, ``previous`` does not fit, ``stickiness`` < 0,
+        or there are too few tiles for the radius.
     """
+    if reuse_penalty < 0:
+        raise ValueError(f"reuse_penalty must be >= 0, got {reuse_penalty}")
+    if previous is not None:
+        check_sticky(previous, stickiness, len(table))
     if radius == 0:
-        return np.argmin(table, axis=1)
+        return nearest(table, previous, stickiness)
+    sticky = previous if stickiness != 0 else None
     offsets = _earlier_neighbours(radius)
     most = max(len(o) for o in offsets.values())
     if table.shape[1] <= most:
         raise ValueError(f"radius {radius} needs at least {most + 1} tiles")
+    distances = np.sqrt(table, dtype=np.float64)
+    uses = np.zeros(table.shape[1])
     r0, c0 = rows.min(), cols.min()
     grid = np.full((rows.max() - r0 + 1, cols.max() - c0 + 1), -1, dtype=np.intp)
     chosen = np.empty(len(rows), dtype=np.intp)
     for i, (r, c) in enumerate(zip(rows, cols, strict=True)):
-        cost = table[i].astype(np.float64)
+        cost = distances[i] + reuse_penalty * uses
+        if sticky is not None:
+            cost[sticky[i]] -= stickiness
         for dr, dc in offsets[int(r) % 2]:
             rr, cc = r - r0 + dr, c - c0 + dc
             if (
@@ -261,7 +301,8 @@ def hex_no_repeat(
                 and grid[rr, cc] >= 0
             ):
                 cost[grid[rr, cc]] = np.inf
-        chosen[i] = grid[r - r0, c - c0] = int(np.argmin(cost))
+        chosen[i] = grid[r - r0, c - c0] = k = int(np.argmin(cost))
+        uses[k] += 1
     return chosen
 
 
@@ -281,6 +322,8 @@ class HexMosaicResult:
     repeat_radius: int
     usage: UsageStats
     scores: Scores
+    reuse_penalty: float = 0.0
+    stickiness: float = 0.0  # 0: no bonus for the previous frame's tile
 
 
 HEX_DESCRIPTORS = {"mean_bgr": mean_bgr, "mean_lab": mean_lab}
@@ -295,6 +338,9 @@ def build_hex_mosaic(
     mask_tiles: bool = True,
     boundary: Boundary = "crop",
     background: tuple[int, int, int] = (255, 255, 255),
+    reuse_penalty: float = 0.0,
+    previous: NDArray[np.intp] | None = None,
+    stickiness: float = 0.0,
 ) -> HexMosaicResult:
     """Turn a photo into a honeycomb photomosaic.
 
@@ -321,6 +367,14 @@ def build_hex_mosaic(
         their visible part. "whole": only hexagons fully inside the photo.
     background : tuple[int, int, int], optional
         BGR colour of the margin left by ``boundary="whole"``.
+    reuse_penalty : float, optional
+        Extra cost per earlier use of a tile, in Delta E for ``mean_lab``;
+        0 by default (D26), as for rectangles.
+    previous : NDArray[np.intp] or None, optional
+        ``chosen`` of the previous animation frame (Task 3); the frame must
+        have the same size and ``n_cols``.
+    stickiness : float, optional
+        Bonus for keeping a hexagon's tile from the previous frame (D34).
 
     Returns
     -------
@@ -377,7 +431,13 @@ def build_hex_mosaic(
     # step 4: match
     table = distance_table(cell_vectors, tile_vectors)
     rows, cols = layout.position(ids_placed)
-    chosen = hex_no_repeat(table, rows, cols, repeat_radius)
+    if previous is not None and previous.shape != (len(ids_placed),):
+        raise ValueError(
+            f"previous has shape {previous.shape}, frame has {len(ids_placed)} hexagons"
+        )
+    chosen = hex_no_repeat(
+        table, rows, cols, repeat_radius, reuse_penalty, previous, stickiness
+    )
 
     # step 5: paint every pixel from its hexagon's tile
     tile_of = np.full(n_ids, -1, dtype=np.intp)
@@ -403,4 +463,6 @@ def build_hex_mosaic(
         repeat_radius=repeat_radius,
         usage=usage_stats(table, chosen),
         scores=viewing_scores(canvas, image),
+        reuse_penalty=reuse_penalty,
+        stickiness=stickiness,
     )
