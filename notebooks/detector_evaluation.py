@@ -191,13 +191,25 @@ def _(Path, json, mo):
     TIE_MARGIN = 0.02  # search rule of D18
     N_BOOT = 2000
     SEED = 2026
-    # Files created after the freeze that only read results (reviewable list)
+    # The code that produced the detector, its threshold and the evaluation
+    # outputs. Later mosaic and morphing work is outside this list on purpose.
+    DETECTION_CODE = (
+        "src/computer_vision/data",
+        "src/computer_vision/detection",
+        "scripts/build_yolo_dataset.py",
+        "scripts/make_split.py",
+        "scripts/train_yolo.py",
+        "scripts/tune_hyperparams.py",
+        "scripts/tune_threshold.py",
+        "scripts/evaluate_detector.py",
+    )
+    # Added after the freeze, never used to train, tune or evaluate (reviewable)
     ALLOWED_AFTER_FREEZE = (
-        "src/computer_vision/evaluation/",
-        "scripts/extract_features.py",
+        "src/computer_vision/detection/predict.py",  # inference for tile extraction
     )
     return (
         ALLOWED_AFTER_FREEZE,
+        DETECTION_CODE,
         BEST_F1_THRESHOLD,
         BOXES,
         FROZEN_THRESHOLD,
@@ -227,9 +239,11 @@ def _(mo):
     time the notebook runs, that
 
     1. the tag exists and the checked-out commit descends from it;
-    2. no detection code under `src/` or `scripts/` changed after the tag,
-       except files listed explicitly in `ALLOWED_AFTER_FREEZE`, which only
-       read results;
+    2. no file in `DETECTION_CODE` (data handling, training, the search, the
+       threshold rule and the evaluation script) changed after the tag,
+       except files listed explicitly in `ALLOWED_AFTER_FREEZE`, which were
+       never used to produce a number in this notebook. The mosaic and
+       morphing code written later is deliberately outside this scope;
     3. the evaluation outputs on disk are newer than the tagged commit (a soft
        check, since copying can change file times).
 
@@ -241,6 +255,7 @@ def _(mo):
 @app.cell
 def _(
     ALLOWED_AFTER_FREEZE,
+    DETECTION_CODE,
     FROZEN_THRESHOLD,
     NotFrozenError,
     ROOT,
@@ -253,7 +268,9 @@ def _(
     sha256_of,
 ):
     try:
-        freeze_state = assert_frozen(ROOT, allow=ALLOWED_AFTER_FREEZE)
+        freeze_state = assert_frozen(
+            ROOT, allow=ALLOWED_AFTER_FREEZE, paths=DETECTION_CODE
+        )
     except NotFrozenError as error:
         mo.stop(
             True, mo.callout(mo.md(f"**Freeze check failed.** {error}"), kind="danger")
@@ -613,11 +630,6 @@ def _(mo, plots, stage1):
     variance rather than accuracy. A larger input (1600 px) gained 0.007,
     within the tie margin, at 1.5 times the cost. The nano model at 1280 px
     is therefore both the cheapest and, within the noise, the best choice.
-
-    *Scope.* The project plan (D12, I05) also foresees a two-stage detector
-    (Faster R-CNN) for a one-stage versus two-stage comparison. It is not
-    part of this evaluation, so this chapter compares sizes within the
-    YOLO11 family only.
     """
             ),
         ]

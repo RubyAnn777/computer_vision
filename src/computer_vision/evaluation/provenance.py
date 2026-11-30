@@ -8,8 +8,10 @@ things before any test number is shown:
 1. the tag exists;
 2. the checked-out commit descends from it, so the frozen choices are part of
    the code being run;
-3. the detection code (``src/`` and ``scripts/``) is unchanged since the tag,
-   so nothing that produced the numbers was edited afterwards.
+3. the code that produced the numbers is unchanged since the tag. By default
+   this is all of ``src/`` and ``scripts/``; callers pass a narrower list
+   (``paths``) when later, unrelated work (here the mosaic and morphing code)
+   lives in the same repository.
 
 A fourth check is softer and reported, not enforced: the evaluation outputs
 should be newer than the tagged commit. File times can be changed by copying,
@@ -22,7 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 FREEZE_TAG = "frozen-before-test"
-FROZEN_PATHS = ("src", "scripts")
+FROZEN_PATHS = ("src", "scripts")  # default scope: everything that is code
 
 
 class NotFrozenError(RuntimeError):
@@ -38,7 +40,7 @@ class FrozenState:
     tag_time: datetime  # commit time of the tagged commit, in UTC
     head_commit: str
     head_descends_from_tag: bool
-    changed_since_tag: tuple[str, ...]  # files under FROZEN_PATHS that differ
+    changed_since_tag: tuple[str, ...]  # files under the checked paths that differ
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -50,7 +52,11 @@ def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def frozen_state(repo: Path, tag: str = FREEZE_TAG) -> FrozenState:
+def frozen_state(
+    repo: Path,
+    tag: str = FREEZE_TAG,
+    paths: tuple[str, ...] = FROZEN_PATHS,
+) -> FrozenState:
     """Inspect the repository against the freeze tag.
 
     Parameters
@@ -59,6 +65,9 @@ def frozen_state(repo: Path, tag: str = FREEZE_TAG) -> FrozenState:
         Root of the git repository.
     tag : str
         Name of the freeze tag.
+    paths : tuple[str, ...]
+        Files or folders, relative to ``repo``, whose changes since the tag
+        are reported.
 
     Raises
     ------
@@ -74,10 +83,8 @@ def frozen_state(repo: Path, tag: str = FREEZE_TAG) -> FrozenState:
     descends = _git(repo, "merge-base", "--is-ancestor", tag_sha, "HEAD")
     # Compare the tagged commit with the working tree, so uncommitted edits
     # count as changes too.
-    diff = _git(repo, "diff", "--name-only", tag_sha, "--", *FROZEN_PATHS)
-    untracked = _git(
-        repo, "ls-files", "--others", "--exclude-standard", "--", *FROZEN_PATHS
-    )
+    diff = _git(repo, "diff", "--name-only", tag_sha, "--", *paths)
+    untracked = _git(repo, "ls-files", "--others", "--exclude-standard", "--", *paths)
     changed = sorted(
         {*diff.stdout.split(), *untracked.stdout.split()} - {""},
     )
@@ -95,6 +102,7 @@ def assert_frozen(
     repo: Path,
     tag: str = FREEZE_TAG,
     allow: tuple[str, ...] = (),
+    paths: tuple[str, ...] = FROZEN_PATHS,
 ) -> FrozenState:
     """Return the freeze state, or raise if a hard rule is broken.
 
@@ -105,9 +113,11 @@ def assert_frozen(
     tag : str
         Name of the freeze tag.
     allow : tuple[str, ...]
-        Path prefixes under ``src/`` or ``scripts/`` that may change after the
-        freeze because they only read results (for example the evaluation
-        package itself). Listing them is a visible, reviewable decision.
+        Path prefixes inside ``paths`` that may change after the freeze
+        because they only read results (for example the evaluation package
+        itself). Listing them is a visible, reviewable decision.
+    paths : tuple[str, ...]
+        Files or folders whose changes since the tag break the freeze.
 
     Raises
     ------
@@ -115,7 +125,7 @@ def assert_frozen(
         If the tag is missing, HEAD does not descend from it, or frozen code
         changed after it.
     """
-    state = frozen_state(repo, tag)
+    state = frozen_state(repo, tag, paths)
     blocking = tuple(
         f for f in state.changed_since_tag if not f.startswith(tuple(allow))
     )

@@ -25,7 +25,7 @@ data/interim/
 data/processed/
 *.pt
 *.onnx
-runs/
+/runs/
 
 # OS / editor noise
 .DS_Store

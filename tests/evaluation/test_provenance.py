@@ -62,6 +62,12 @@ def test_new_evaluation_code_may_be_allowed(repo: Path) -> None:
     )
 
 
+def test_changes_outside_the_checked_paths_are_ignored(repo: Path) -> None:
+    (repo / "src" / "mosaic.py").write_text("COLUMNS = 90\n")
+    state = assert_frozen(repo, paths=("src/model.py",))
+    assert state.changed_since_tag == ()
+
+
 def test_later_commits_on_top_of_the_tag_pass(repo: Path) -> None:
     (repo / "notes.md").write_text("results\n")
     _git(repo, "add", ".")

@@ -1,0 +1,42 @@
+{
+  "git": {
+    "commit": "e6712cf3f614b3d923231351e16ff5901dac6b70",
+    "dirty": true
+  },
+  "inputs_sha256": {
+    "split": "2d2685401b5d1b9cac60737131b42844f34b17cb6109f02cfbdb747d407f0728",
+    "weights": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+    "dataset": "aff8b011d81184bc33a62e36427cf5cdca547ec0c95d3fce77da5cddb37c133a"
+  },
+  "settings": {
+    "imgsz": 1280,
+    "epochs": 150,
+    "patience": 150,
+    "batch": 8,
+    "nbs": 8,
+    "optimizer": "AdamW",
+    "lr0": 0.001,
+    "momentum": 0.9,
+    "warmup_bias_lr": 0.0,
+    "freeze": 10,
+    "fliplr": 0.5,
+    "hsv_h": 0.015,
+    "hsv_s": 0.7,
+    "hsv_v": 0.4,
+    "seed": 2026,
+    "deterministic": true,
+    "plots": true,
+    "name": "s2_final",
+    "device": "mps",
+    "project": "/Users/rubygrambauer/SecondBrain/Project/computer_vision/runs/detect",
+    "exist_ok": true
+  },
+  "weights": "yolo11n.pt",
+  "train_minutes": 8.2,
+  "versions": {
+    "python": "3.12.13",
+    "torch": "2.15.0",
+    "ultralytics": "8.4.216"
+  },
+  "machine": "macOS-27.0-arm64-arm-64bit"
+}
