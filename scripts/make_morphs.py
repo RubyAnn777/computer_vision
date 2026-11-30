@@ -82,7 +82,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--frames", type=int, default=60)
     parser.add_argument("--easing", choices=["linear", "smoothstep"], default="linear")
     parser.add_argument("--cols", type=int, default=120)
-    parser.add_argument("--stickiness", type=float, default=0.0)
+    parser.add_argument("--stickiness", type=float, default=5.0)
     parser.add_argument("--tile-scale", type=int, default=2)
     parser.add_argument("--fps", type=float, default=12.0)
     parser.add_argument("--hold", type=int, default=6, help="GIF: end frames x longer")
