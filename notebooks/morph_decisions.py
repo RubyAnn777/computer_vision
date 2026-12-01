@@ -410,10 +410,23 @@ def _(mo):
     ## 5. All pairs side by side
 
     The report needs, per collection, one successful and one less successful
-    animation. The numbers below support that judgement next to watching the
-    videos: fold-overs should be 0, a lower ghosting score means the points
-    line up similar content, and the change rate and Delta E describe the
-    mosaic step.
+    animation. The verdict comes from **watching the videos** (visual
+    inspection: do faces and outlines stay sharp, do features cross-fade in
+    place, are there tears or doubled edges). The numbers only support it:
+
+    - **Fold-overs**: triangles whose orientation flips somewhere between
+      t = 0 and t = 1; each one folds the image over itself and shows as a
+      tear. Should be 0.
+    - **Ghosting score**: mean CIEDE2000 colour difference between warped A
+      and warped B at t = 0.5. Lower means the points line up similar content.
+      It also counts plain colour differences between the two photos (a red
+      coat against a white background scores high even when perfectly
+      aligned), so it compares point sets for the *same* pair, not pairs with
+      each other, and is not a success measure on its own.
+    - **Change rate**: share of tiles that switch product from one frame to
+      the next (lower means a calmer mosaic).
+    - **Delta E**: mean CIEDE2000 between each mosaic frame and its morph
+      frame after blurring (lower means a more faithful mosaic).
     """)
     return
 
