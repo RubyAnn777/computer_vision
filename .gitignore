@@ -33,3 +33,7 @@ data/processed/
 
 # Rendered animations (uploaded to Google Drive, not committed)
 outputs/
+
+#report
+docs/CV_Project_Report_Grambauer.docx
+docs/CV_Project_Report_Grambauer.pdf
