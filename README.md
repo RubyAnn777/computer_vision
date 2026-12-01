@@ -28,7 +28,7 @@ Flyer pages, tile images, photos and model weights are too large (and partly
 copyrighted), so git only holds the code, the hand-drawn boxes, the morph
 points and the small CSV records. The rest comes as a separate data bundle:
 
-**Data bundle:** TODO add link
+[**Data bundle:** (https://drive.google.com/drive/folders/1Ihu4QJjMr46aJsuU-94UwuwOzO9sLk9o?usp=drive_link)
 
 Unpack it into the repository root so the folders below land in place. Which
 parts you need depends on what you want to run:
