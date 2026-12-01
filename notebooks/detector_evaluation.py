@@ -188,6 +188,7 @@ def _(Path, json, mo):
     FROZEN_THRESHOLD = threshold_record["chosen"]["threshold"]  # recall-first, D16
     BEST_F1_THRESHOLD = threshold_record["best_f1_for_comparison"]["threshold"]
     PRE_PEEK_THRESHOLD = 0.30  # fixed before the early look at unseen (D17, L54)
+    EXTRACTION_THRESHOLD = 0.58  # precision-first, builds the automatic tiles (D21)
     TIE_MARGIN = 0.02  # search rule of D18
     N_BOOT = 2000
     SEED = 2026
@@ -212,6 +213,7 @@ def _(Path, json, mo):
         DETECTION_CODE,
         BEST_F1_THRESHOLD,
         BOXES,
+        EXTRACTION_THRESHOLD,
         FROZEN_THRESHOLD,
         IMAGES,
         N_BOOT,
@@ -816,10 +818,14 @@ def _(mo):
     pages from a single flyer, the interval describes page-to-page variation
     within that flyer; it cannot cover variation between flyers.
 
-    **Two implementations of AP.** Ultralytics computes mAP in its own
-    validation pipeline; we recompute AP from the saved predictions with COCO's
-    rules, so that AP, precision and recall come from the same boxes and can be
-    bootstrapped. Table 5 shows both; they agree to within about 0.01.
+    **One definition of AP.** Every AP in this report is computed by our own
+    code from the saved predictions with COCO's rules (101-point interpolation,
+    greedy matching by confidence), so that AP, precision and recall come from
+    the same boxes and can be bootstrapped. The frozen evaluation script also
+    stores Ultralytics' own mAP in `metrics.json`; that file has to stay as it
+    was produced at the freeze, so the value remains there but is not reported.
+    The only Ultralytics scores in this notebook are the validation scores of
+    the search chapter, which were the selection criterion during training.
     """)
     return
 
@@ -913,6 +919,7 @@ def _(
 
 @app.cell
 def _(
+    EXTRACTION_THRESHOLD,
     FROZEN_THRESHOLD,
     N_BOOT,
     PRE_PEEK_THRESHOLD,
@@ -923,33 +930,29 @@ def _(
     val_eval,
 ):
     summaries = {}
+    _unseen_domains = ("unseen", "aldi-sued", "kaufland", "penny")
     for _domain, _ev in {"val": val_eval, **evals}.items():
-        summaries[(_domain, FROZEN_THRESHOLD)] = dict(
-            zip(
-                SUMMARY_NAMES,
-                page_bootstrap_vector(
-                    _ev.pages, _ev.summary(FROZEN_THRESHOLD), n_boot=N_BOOT, seed=SEED
-                ),
-                strict=True,
+        _thresholds = [FROZEN_THRESHOLD]
+        if _domain in ("val", "test", "unseen"):
+            _thresholds.append(EXTRACTION_THRESHOLD)
+        if _domain in _unseen_domains:
+            _thresholds.append(PRE_PEEK_THRESHOLD)
+        for _t in _thresholds:
+            summaries[(_domain, _t)] = dict(
+                zip(
+                    SUMMARY_NAMES,
+                    page_bootstrap_vector(
+                        _ev.pages, _ev.summary(_t), n_boot=N_BOOT, seed=SEED
+                    ),
+                    strict=True,
+                )
             )
-        )
-    for _domain in ("unseen", "aldi-sued", "kaufland", "penny"):
-        _ev = evals[_domain]
-        summaries[(_domain, PRE_PEEK_THRESHOLD)] = dict(
-            zip(
-                SUMMARY_NAMES,
-                page_bootstrap_vector(
-                    _ev.pages, _ev.summary(PRE_PEEK_THRESHOLD), n_boot=N_BOOT, seed=SEED
-                ),
-                strict=True,
-            )
-        )
     return (summaries,)
 
 
 @app.cell
-def _(DOMAIN_LABELS, RUN, json, pd):
-    def results_table(summaries, keys, ultralytics=True):
+def _(DOMAIN_LABELS, pd):
+    def results_table(summaries, keys):
         """Format bootstrap summaries as a table, one row per (domain, threshold)."""
         rows = []
         for domain, threshold in keys:
@@ -963,11 +966,6 @@ def _(DOMAIN_LABELS, RUN, json, pd):
                 "AP50": str(s["AP50"]),
                 "AP50-95": str(s["AP50-95"]),
             }
-            if ultralytics and domain in ("val", "test", "unseen"):
-                m = json.loads((RUN / f"eval_{domain}" / "metrics.json").read_text())
-                row["Ultralytics mAP50 / mAP50-95"] = (
-                    f"{m['mAP50']:.3f} / {m['mAP50-95']:.3f}"
-                )
             rows.append(row)
         return pd.DataFrame(rows)
 
@@ -975,18 +973,36 @@ def _(DOMAIN_LABELS, RUN, json, pd):
 
 
 @app.cell
-def _(FROZEN_THRESHOLD, markdown_table, mo, results_table, summaries):
+def _(
+    EXTRACTION_THRESHOLD,
+    FROZEN_THRESHOLD,
+    markdown_table,
+    mo,
+    results_table,
+    summaries,
+):
     test_table = results_table(
-        summaries, [("val", FROZEN_THRESHOLD), ("test", FROZEN_THRESHOLD)]
+        summaries,
+        [
+            ("val", FROZEN_THRESHOLD),
+            ("val", EXTRACTION_THRESHOLD),
+            ("test", FROZEN_THRESHOLD),
+            ("test", EXTRACTION_THRESHOLD),
+        ],
     )
     _t = summaries[("test", FROZEN_THRESHOLD)]
     _v = summaries[("val", FROZEN_THRESHOLD)]
+    _x = summaries[("test", EXTRACTION_THRESHOLD)]
     mo.vstack(
         [
             mo.md(
-                "**Table 5.** Validation and test results at the frozen threshold. "
-                "Each cell: estimate [95 % page-bootstrap interval]. Precision, "
-                "recall and F1 at IoU ≥ 0.5."
+                f"**Table 5.** Validation and test results at the frozen, "
+                f"recall-first threshold ({FROZEN_THRESHOLD:.2f}) and at the "
+                f"precision-first threshold that builds the automatic tile "
+                f"collection ({EXTRACTION_THRESHOLD:.2f}, D21). Each cell: "
+                "estimate [95 % page-bootstrap interval]. Precision, recall and "
+                "F1 at IoU ≥ 0.5. AP does not depend on the threshold, so it is "
+                "the same in both rows of a set."
             ),
             mo.md(markdown_table(test_table)),
             mo.md(
@@ -1000,6 +1016,12 @@ def _(FROZEN_THRESHOLD, markdown_table, mo, results_table, summaries):
     {_t["recall"].estimate:.3f}) is larger than the drop in precision, which
     means the threshold chosen on val keeps its precision on new pages but
     finds a smaller share of the products.
+
+    At {EXTRACTION_THRESHOLD:.2f} the detector keeps fewer boxes: test
+    precision rises to {_x["precision"].estimate:.3f} and recall falls to
+    {_x["recall"].estimate:.3f}. This is the setting used to cut tiles,
+    because a missed product costs nothing there (the flyer has hundreds),
+    while every false positive becomes a bad tile.
     """
             ),
         ]
@@ -1296,6 +1318,7 @@ def _(mo):
 
 @app.cell
 def _(
+    EXTRACTION_THRESHOLD,
     FROZEN_THRESHOLD,
     PRE_PEEK_THRESHOLD,
     markdown_table,
@@ -1303,11 +1326,15 @@ def _(
     results_table,
     summaries,
 ):
-    _keys = [("test", FROZEN_THRESHOLD)] + [
-        (d, t)
-        for t in (FROZEN_THRESHOLD, PRE_PEEK_THRESHOLD)
-        for d in ("unseen", "aldi-sued", "kaufland", "penny")
-    ]
+    _keys = (
+        [("test", FROZEN_THRESHOLD)]
+        + [
+            (d, t)
+            for t in (FROZEN_THRESHOLD, PRE_PEEK_THRESHOLD)
+            for d in ("unseen", "aldi-sued", "kaufland", "penny")
+        ]
+        + [("test", EXTRACTION_THRESHOLD), ("unseen", EXTRACTION_THRESHOLD)]
+    )
     unseen_table = results_table(summaries, _keys)
     mo.vstack(
         [
@@ -2169,9 +2196,10 @@ def _(mo):
       and its winner's val score is optimistic (L59).
     - The error model rests on 1,088 boxes clustered in 76 pages, with
       correlated predictors; it is evidence, not proof (L58).
-    - Ultralytics' AP and ours differ by at most 0.007, because Ultralytics
-      computes AP in its own validation pass with its own matching; we
-      report both.
+    - All AP values come from our own COCO-style implementation. Ultralytics'
+      own mAP differs from it by at most 0.007 (its own matching and
+      interpolation); it stays in the frozen `metrics.json` but is not
+      reported, so that every number has one definition.
     - The feature-shift score and the separability analysis use features of
       the hand-drawn boxes, so they describe what the detector should have
       found, not the background that causes false positives.

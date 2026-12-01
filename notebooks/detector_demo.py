@@ -139,6 +139,7 @@ def _(Path, mo):
 
     FROZEN_THRESHOLD = 0.14  # recall-first rule on val (D16)
     PRE_PEEK_THRESHOLD = 0.30  # fixed before the early look at unseen (D17)
+    EXTRACTION_THRESHOLD = 0.58  # precision-first, builds the automatic tiles (D21)
     TIE_MARGIN = 0.02  # search rule (D18)
     N_BOOT = 2000
     SEED = 2026
@@ -159,6 +160,7 @@ def _(Path, mo):
         ALLOWED_AFTER_FREEZE,
         BOXES,
         DETECTION_CODE,
+        EXTRACTION_THRESHOLD,
         FROZEN_THRESHOLD,
         IMAGES,
         N_BOOT,
@@ -265,7 +267,7 @@ def _(
                 ", ".join(sorted(_retailers_unseen)),
             ),
             (
-                "Model, threshold and code frozen before test",
+                "Detection code unchanged since the freeze tag",
                 "yes" if _freeze_ok else "NO",
                 _freeze_note,
             ),
@@ -348,7 +350,8 @@ def _(N_BOOT, SEED, TIE_MARGIN, TUNING, evals, markdown_table, mo, page_bootstra
             mo.md("## Hyperparameter search"),
             mo.md(
                 f"Rules fixed before the search ran: score is the best val "
-                f"mAP50-95; differences up to **{TIE_MARGIN}** are ties and go to "
+                f"mAP50-95 (Ultralytics' own score, used only to select settings); "
+                f"differences up to **{TIE_MARGIN}** are ties and go to "
                 "the smaller, cheaper option."
             ),
             mo.md("**Stage 1.** Model size and input size, as planned and as run."),
@@ -385,7 +388,16 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(FROZEN_THRESHOLD, RUN, markdown_table, mo, pd, plt, threshold_slider):
+def _(
+    EXTRACTION_THRESHOLD,
+    FROZEN_THRESHOLD,
+    RUN,
+    markdown_table,
+    mo,
+    pd,
+    plt,
+    threshold_slider,
+):
     _t = pd.read_csv(RUN / "threshold.csv")
     _now = _t.iloc[(_t["threshold"] - threshold_slider.value).abs().idxmin()]
     _fig, _ax = plt.subplots(figsize=(7, 3.2))
@@ -434,10 +446,14 @@ def _(FROZEN_THRESHOLD, RUN, markdown_table, mo, pd, plt, threshold_slider):
             _fig,
             mo.md(markdown_table(_readout)),
             mo.md(
-                f"Frozen before any test or unseen page was evaluated: model "
-                f"`s2_final` (YOLO11n, 1280 px, learning rate 0.001, 10 layers "
-                f"frozen) and threshold **{FROZEN_THRESHOLD:.2f}**, tagged "
-                "`frozen-before-test` in git."
+                f"Fixed on validation pages only: model `s2_final` (YOLO11n, "
+                f"1280 px, learning rate 0.001, 10 layers frozen) and threshold "
+                f"**{FROZEN_THRESHOLD:.2f}**, tagged `frozen-before-test` in git. "
+                "The reported test and unseen files come from that tagged commit "
+                "(a first run minutes earlier used identical settings). The "
+                f"automatic tile collection uses the stricter "
+                f"**{EXTRACTION_THRESHOLD:.2f}** (D21): for tiles a wrong crop "
+                "is worse than a missed product."
             ),
         ]
     )
@@ -446,6 +462,7 @@ def _(FROZEN_THRESHOLD, RUN, markdown_table, mo, pd, plt, threshold_slider):
 
 @app.cell(hide_code=True)
 def _(
+    EXTRACTION_THRESHOLD,
     FROZEN_THRESHOLD,
     N_BOOT,
     PRE_PEEK_THRESHOLD,
@@ -457,6 +474,8 @@ def _(
     summaries = {}
     for _domain, _ev in evals.items():
         _thresholds = [FROZEN_THRESHOLD]
+        if _domain in ("val", "test", "unseen"):
+            _thresholds.append(EXTRACTION_THRESHOLD)
         if _domain not in ("val", "test"):
             _thresholds.append(PRE_PEEK_THRESHOLD)
         for _th in _thresholds:
@@ -573,6 +592,7 @@ def _(FROZEN_THRESHOLD, IMAGES, SEED, crop, evals, np, plt, read_rgb):
 
 @app.cell(hide_code=True)
 def _(
+    EXTRACTION_THRESHOLD,
     FROZEN_THRESHOLD,
     draw_page,
     evals,
@@ -585,7 +605,13 @@ def _(
     test_page,
 ):
     _table = metrics_table(
-        summaries, [("val", FROZEN_THRESHOLD), ("test", FROZEN_THRESHOLD)]
+        summaries,
+        [
+            ("val", FROZEN_THRESHOLD),
+            ("val", EXTRACTION_THRESHOLD),
+            ("test", FROZEN_THRESHOLD),
+            ("test", EXTRACTION_THRESHOLD),
+        ],
     )
     # Pages are about 3000 px tall: shrink and send as JPEG to keep the view fast
     _page = draw_page(evals["test"], test_page.value)
@@ -602,7 +628,11 @@ def _(
                 "Precision, recall and F1 count a box as correct if it overlaps a "
                 "hand-drawn box with **IoU ≥ 0.5**. AP50 and AP75 use IoU "
                 "0.50 and 0.75; AP50-95 averages IoU 0.50, 0.55, …, 0.95. "
-                "Brackets: 95 % interval from resampling whole pages."
+                "Brackets: 95 % interval from resampling whole pages. "
+                f"{FROZEN_THRESHOLD:.2f} is the recall-first threshold chosen on "
+                f"val; {EXTRACTION_THRESHOLD:.2f} is the precision-first threshold "
+                "that cuts the automatic tiles. AP does not depend on the "
+                "threshold. All AP values come from our own COCO-style code."
             ),
             mo.md(markdown_table(_table)),
             mo.md(
@@ -639,6 +669,7 @@ def _(mo):
 
 @app.cell(hide_code=True)
 def _(
+    EXTRACTION_THRESHOLD,
     FROZEN_THRESHOLD,
     N_BOOT,
     PRE_PEEK_THRESHOLD,
@@ -651,11 +682,15 @@ def _(
     pd,
     summaries,
 ):
-    _keys = [("test", FROZEN_THRESHOLD)] + [
-        (d, t)
-        for t in (FROZEN_THRESHOLD, PRE_PEEK_THRESHOLD)
-        for d in ("unseen", "aldi-sued", "kaufland", "penny")
-    ]
+    _keys = (
+        [("test", FROZEN_THRESHOLD)]
+        + [
+            (d, t)
+            for t in (FROZEN_THRESHOLD, PRE_PEEK_THRESHOLD)
+            for d in ("unseen", "aldi-sued", "kaufland", "penny")
+        ]
+        + [("test", EXTRACTION_THRESHOLD), ("unseen", EXTRACTION_THRESHOLD)]
+    )
     _table = metrics_table(summaries, _keys).drop(columns=["AP75", "AP50-95"])
     _gap = []
     for _name, _make in (

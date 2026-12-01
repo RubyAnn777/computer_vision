@@ -27,9 +27,9 @@ Definitions (one class, so no averaging over classes):
 - Ultralytics reports mAP from its own validation pipeline (batched,
   rectangular inference and IoU-ordered matching, and a precision curve
   interpolated linearly to recall 1). Its numbers differ from ours by a few
-  hundredths. The notebook reports both and uses ours for intervals,
-  because ours are consistent with the precision and recall reported at the
-  threshold.
+  hundredths. The report uses only the values computed here, so that AP,
+  precision and recall come from the same matched boxes and share one
+  definition; Ultralytics' value stays in the frozen ``metrics.json`` only.
 """
 
 from collections.abc import Callable, Sequence
