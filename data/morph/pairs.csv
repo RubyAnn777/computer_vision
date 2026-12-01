@@ -1,5 +1,5 @@
 pair,photo_a,photo_b,aspect,width,anchor_ax,anchor_ay,anchor_bx,anchor_by,expected,source_a,source_b
 man_dog,man.jpeg,dog_2.jpeg,0.75,450,0.5,0.5,1.0,0.5,successful,,
-cat_dancer,cat.jpeg,dancer.jpeg,0.75,450,0.5,0.5,0.5,0.5,successful,,
+cat_dancer,cat.jpeg,dancer.jpeg,0.75,450,0.5,0.5,0.5,0.5,less successful,,
 beard_santa,man_beard.jpeg,santa.png,0.75,450,0.5,0.3,0.5,0.5,successful,,
 trees,tree_no_decoration.webp,tree_decorated.jpeg,0.75,450,0.5,0.5,0.5,0.5,successful,,

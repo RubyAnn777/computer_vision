@@ -1,8 +1,9 @@
 # Computer Vision Project: catalog mosaics
 
 Final project of the ESMT Computer Vision class: a product detector trained on
-German retail flyers (Task 2), photomosaics built from the detected product
-images (Task 1) and image morphing rendered as photomosaics (Task 3), plus a
+German retail flyers (Task 4), rectangular and hexagonal photomosaics built
+from the product images (Tasks 1 and 2) and image morphing rendered as
+photomosaics (Task 3), plus a
 small app that puts it all together.
 
 ## 1. Setup
@@ -90,7 +91,7 @@ Steps marked *manual* were done by hand; their results are committed.
 Steps 1 and 4 write committed records (page sample and split) that the model
 was trained on; leave them as they are.
 
-**Detector (Task 2)**
+**Detector (Task 4)**
 
 1. `uv run python scripts/select_annotation_pages.py`
    Draws the pages to annotate from `data/raw/` and writes `data/annotation_sample.csv`.
@@ -119,6 +120,18 @@ was trained on; leave them as they are.
 9. `uv run python scripts/extract_features.py --run runs/detect/s2_final`
    Saves the network's feature vectors for the domain-shift chapter of the evaluation notebook.
 
+**Annotation consistency (pass 2, D06)**
+
+- Optional: `uv run python scripts/pass2_consistency.py suggest`, then `prepare`
+  Writes 10 candidate pages to `data/pass2_pages.csv` and copies their images
+  into `data/interim/pages/pass2/`. Skip this when the pages are picked by
+  hand; `compare` then uses every file in `data/annotations/pass2/`.
+- *Manual:* annotate those pages blind with `tools/bbox_tool.html` into
+  `data/annotations/pass2/` (never open `pass1/` meanwhile).
+- `uv run python scripts/pass2_consistency.py compare`
+  Matches pass 2 against pass 1 (Hungarian, IoU >= 0.5) and writes mean IoU,
+  agreement F1 and the unmatched boxes to `docs/pass2/`.
+
 **Tile collections**
 
 10. `uv run python scripts/extract_manual_crops.py`
@@ -127,9 +140,10 @@ was trained on; leave them as they are.
     Renders the Müller catalogue pages that were never annotated: `data/interim/pages/extract/`.
 12. `uv run python scripts/extract_auto_crops.py --run runs/detect/s2_final`
     Runs the detector on those pages and saves every box as a crop: `data/processed/tiles/auto/raw/`.
-13. `uv run python scripts/make_review_sheets.py`, then *manual* review
-    Makes contact sheets of the automatic crops; exclusions are recorded in
-    `data/tile_review.csv` (committed).
+13. `uv run python scripts/make_review_sheets.py`, then review
+    Makes contact sheets of the automatic crops. An AI assistant pre-screened
+    the sheets for non-products and every proposed exclusion was checked by
+    hand; exclusions are recorded in `data/tile_review.csv` (committed).
 14. Build the two final collections (size filter, review, resize, deduplicate):
     ```bash
     uv run python scripts/build_tile_collection.py --collection manual
@@ -137,8 +151,15 @@ was trained on; leave them as they are.
     ```
     Output: `data/processed/tiles/collections/<name>/`.
 
-**Photomosaics (Task 1)** are built interactively in the app and in
-`notebooks/mosaic_tuning.py` / `notebooks/hex_decisions.py` from these collections.
+**Photomosaics (Tasks 1 and 2)**
+
+- `uv run python scripts/make_mosaics.py`
+  Renders the 16 report mosaics listed in `data/mosaics.csv` (4 photos x 2
+  collections x rectangular and hexagonal, with Ruby's verdict and reason) at
+  the default settings: `outputs/mosaics/*.jpg` and `outputs/mosaics/metrics.csv`
+  (tile size, grid, tile use, SSIM, Delta E). The settings were chosen in
+  `notebooks/mosaic_tuning.py` and `notebooks/hex_decisions.py`; the app builds
+  the same mosaics interactively.
 
 **Morphing (Task 3)**
 
